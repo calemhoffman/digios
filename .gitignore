@@ -80,3 +80,7 @@ __pycache__
 
 daq/edm/scripts/array_saved
 array_saved*
+
+# local backup snapshots
+*.bak
+*.pre-*

@@ -24,8 +24,7 @@
 TBenchmark gClock;
 Bool_t shown = 0;
 
-#include "RK4.h"
-#include "WS.h"
+#include "WSMatrix.h"
 
 using namespace std;
 

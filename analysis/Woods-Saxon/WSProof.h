@@ -23,8 +23,7 @@
 //#include "/lcrc/project/HELIOS/digios/analysis/Woods-Saxon/RK4.h"
 //#include "/lcrc/project/HELIOS/digios/analysis/Woods-Saxon/WS.h"
 
-#include "RK4.h"
-#include "WS.h"
+#include "WSMatrix.h"
 
 // Header file for the classes stored in the TTree if any.
 

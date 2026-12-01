@@ -13,8 +13,7 @@
 #include <stdlib.h> //for atoi, atof
 #include <math.h> //exp
 #include <vector> 
-#include "RK4.h"
-#include "WS.h"
+#include "WSMatrix.h"
 
 using namespace std;
 

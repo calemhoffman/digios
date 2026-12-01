@@ -3,25 +3,25 @@ CC=g++
 #all: WSCompare WSCal WSFit WSFitMC WSSearchTree WSRange WSFit2
 all: WSCompare WSCal WSFit WSRange
 
-WSFit: WSFit.cpp RK4.h WS.h
+WSFit: WSFit.cpp WSMatrix.h FDEigen.h
 	$(CC) WSFit.cpp -o WSFit `root-config --cflags --glibs`
 	
-WSFitMC: WSFitMC.cpp RK4.h WS.h
+WSFitMC: WSFitMC.cpp WSMatrix.h FDEigen.h
 	$(CC) WSFitMC.cpp -o WSFitMC `root-config --cflags --glibs`
 
-WSFit2: WSFit2.cpp RK4.h WS.h
+WSFit2: WSFit2.cpp WSMatrix.h FDEigen.h
 	$(CC) WSFit2.cpp -o WSFit2 `root-config --cflags --glibs`
 
-WSCompare: WSCompare.cpp RK4.h WS.h matrix.h matrix.cpp
+WSCompare: WSCompare.cpp WSMatrix.h FDEigen.h matrix.h matrix.cpp
 	$(CC) WSCompare.cpp -o WSCompare `root-config --cflags --glibs`
 
-WSCal: WSCal.cpp RK4.h WS.h
+WSCal: WSCal.cpp WSMatrix.h FDEigen.h
 	$(CC) WSCal.cpp -o WSCal `root-config --cflags --glibs`
 
-WSSearchTree: WSSearchTree.cpp WS.h RK4.h
+WSSearchTree: WSSearchTree.cpp WSMatrix.h FDEigen.h
 	$(CC) WSSearchTree.cpp -o WSSearchTree `root-config --cflags --glibs`
 
-WSRange: WSRange.cpp WS.h RK4.h
+WSRange: WSRange.cpp WSMatrix.h FDEigen.h
 	$(CC) WSRange.cpp -o WSRange `root-config --cflags --glibs`
 
 clean: 

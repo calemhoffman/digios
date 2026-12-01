@@ -15,8 +15,7 @@
 #include <math.h> //exp
 #include <vector>
 #include <fstream>
-#include "RK4.h"
-#include "WS.h"
+#include "WSMatrix.h"
 
 //#include "../Cleopatra/Isotope.h"
 

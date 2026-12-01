@@ -12,8 +12,7 @@
 #include <fstream> 
 
 #include "TMath.h"
-#include "RK4.h"
-#include "WS.h"
+#include "WSMatrix.h"
 #include "matrix.h"
 #include "matrix.cpp"
 

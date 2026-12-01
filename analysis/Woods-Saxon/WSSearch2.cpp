@@ -18,8 +18,7 @@
 #include <TStopwatch.h>
 #include <TMacro.h>
 
-#include "RK4.h"
-#include "WS.h"
+#include "WSMatrix.h"
 
 using namespace std;
 
