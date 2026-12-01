@@ -20,7 +20,10 @@ using namespace std;
 int main(int argc, char *argv[]){
 
   if(argc != 10 && argc != 5 && argc !=6 && argc != 8 && argc != 12) {
-    printf("====== Runge-Kutta 4-th order method to solve SE =====\n");
+    printf("====== Woods-Saxon levels, matrix (finite-difference) method =====\n");
+#ifdef WS_HAS_GSL
+    printf("       (built with GSL: also lists unbound states up to 10 MeV)\n");
+#endif
     printf("Usage: ./WSCal A V0 R0 a0 <VSO RSO aSO>  <Z Rc>  <nStep dx>\n");
     printf("         A : Mass number [MeV]\n");
     printf("        V0 : Wood-Saxons depth [MeV]\n");
@@ -84,6 +87,11 @@ int main(int argc, char *argv[]){
   ws.CalWSEnergies(false, 7, torr, eTorr, maxLoop, dKE, false);
   
   ws.PrintEnergyLevels();
+
+#ifdef WS_HAS_GSL
+  ws.CalResonances(7, 10.0);   /// maxL, Emax [MeV]
+  ws.PrintResonances();
+#endif
 
   //========== Save Radial function
   

@@ -19,6 +19,9 @@
   Whittaker W : Numerov integration of the bound Coulomb equation inward from
                 large r, started from the asymptotic series (inward is the
                 growing direction, so it is stable).
+  Unbound     : with -DWS_HAS_GSL (GSL Coulomb functions): PhaseShift(),
+                CalResonances(), SavePhaseShifts(). See the section
+                "unbound states" below and README.md.
 
   API compatible with the RK4 version (WS.h): same setters, CalWSEnergies()
   signature and output vectors. uTorr, eTorr, maxLoop, dKE are ignored.
@@ -35,8 +38,14 @@
 #include <cmath>
 #include <vector>
 #include <algorithm>
+#include <functional>
 #include "../Cleopatra/constant.h"
 #include "FDEigen.h"
+
+#ifdef WS_HAS_GSL
+#include <gsl/gsl_sf_coulomb.h>
+#include <gsl/gsl_errno.h>
+#endif
 
 using namespace std;
 
@@ -153,7 +162,66 @@ public:
   /// W -> e^{-z/2} z^{-eta}). Returns false if the asymptotic start was not reached.
   static bool WhittakerOnGrid(double kap, double eta, int L, double h, int iMin, int iMax, vector<double> &W);
 
+  ///=== unbound states: phase shifts and resonances (compiled only with -DWS_HAS_GSL)
+  ///    E is the c.m. energy above threshold [MeV]. delta is the nuclear phase shift
+  ///    relative to point Coulomb: u(r) ~ cos(delta) F_L(eta,kr) + sin(delta) G_L(eta,kr).
+  void SetMatchRadius(double r){ rMatchUser = r; }  /// 0 = auto: max(R0,RSO,Rc) + 15 max(a0,aSO); protons also >= 1.02 Z e^2/E
+  double GetMatchRadius();
+#ifdef WS_HAS_GSL
+  vector<double> resEnergy;      /// resonance energy Er [MeV]: delta rises through pi/2 (mod pi)
+  vector<double> resWidth;       /// adopted Gamma [MeV]: GammaSlope, or GammaQB where the slope is not resolvable
+  vector<double> resWidthSlope;  /// Gamma = 2/(d delta/dE) at Er [MeV] (-1 if not resolvable)
+  vector<double> resWidthQB;     /// quasi-bound (Gamow) Gamma = hbar^2 k/mu u(R)^2/(F^2+G^2)(R), int_0^R u^2 = 1, R = rCut
+                                 /// (approximate: 1-40% off; adopted only where Gamma/Er < 1e-9)
+  vector<int>    resL;
+  vector<double> resJ;
+  vector<int>    resNode;        /// nodes of u(r) at Er for r <= rCut
+  vector<string> resOrbString;
+
+  /// nuclear phase shift [rad] in (-pi/2, pi/2], Richardson over h, h/2; err = |delta_h2 - delta_h|/3
+  double PhaseShift(double Ecm, int L, double J, double *err = nullptr);
+  /// scan Emin..Emax (step dE, refined where the phase changes quickly, so narrow
+  /// resonances are not missed) for every (L,J) up to maxL. Returns the number found.
+  int  CalResonances(int maxL = 7, double Emax = 10, double Emin = 0.01, double dE = 0.1, bool debug = false);
+  void PrintResonances();
+  /// table of continuous (unwrapped) phase shifts in degrees on Emin, Emin+dE, ..., Emax
+  void SavePhaseShifts(string saveFileName, int maxL = 7, double Emin = 0.01, double Emax = 10, double dE = 0.05);
+#endif
+
 private:
+
+  double rMatchUser;
+
+  void SetChannel(int Lq, double Jq){ L = Lq; J = Jq; LS = (Jq*(Jq+1) - Lq*(Lq+1) - 0.75)/2.; }
+
+#ifdef WS_HAS_GSL
+  struct PhasePoint {
+    double E;
+    double beta;   /// atan2(F_L(r2), G_L(r2)), mod 2pi (same for both grids)
+    double betaC;  /// beta made continuous along the scan (set by ScanPhase)
+    double PsiF;   /// pi*(nodes of u in (0, r2]) + ((dmod + beta) mod pi), h/2 grid: continuous in E
+    double PsiC;   /// same on the h grid
+    double dmodF;  /// phase shift mod pi on h/2
+    double dmodC;  /// phase shift mod pi on h (same branch as dmodF)
+    double dmodR;  /// Richardson phase shift (same branch as dmodF); = dmodF where the grids disagree
+    double dmodErr;
+    double deltaF; /// continuous phase shift on h/2 = PsiF - betaC (set by ScanPhase)
+    double deltaC; /// continuous phase shift on h   = PsiC - betaC
+    double delta;  /// continuous Richardson phase shift (h/2 value where the grids disagree)
+    bool   onGrid; /// on the uniform scan grid (not a refinement point)
+  };
+  void SetupScattering();
+  void MatchRadii(double E, double &r1, double &r2);
+  bool PhaseOnGrid(double E, double h, double r1, double r2, double &dmod, int &nodes, double &beta);
+  PhasePoint EvalPhase(double E);
+  void ScanPhase(double Emin, double Emax, double dE, vector<PhasePoint> &pts);
+  static double Mod0Pi(double x){ return x - M_PI*floor(x/M_PI); }   /// in [0, pi)
+  /// log(F_L^2 + G_L^2) at r, accurate also under the Coulomb barrier (G by inward Numerov)
+  double LogFG2(double k, double eta, int Lq, double r);
+  static double Unwrap(double x, double ref){ return x + M_PI*round((ref - x)/M_PI); }
+  static double ReduceHalfPi(double d){ while( d > M_PI/2 ) d -= M_PI; while( d <= -M_PI/2 ) d += M_PI; return d; }
+#endif
+
 
   float A, Z, N; /// mass number, charge, neutron number
   float Aa;      /// projectile mass number (rCut = r0(A^{1/3}+Aa^{1/3})+5a0)
@@ -242,7 +310,16 @@ WoodsSaxon::WoodsSaxon(){
   nStep = 200;
   hFine = dr/2;
 
+  rMatchUser = 0;
+
   sol.clear();
+}
+
+double WoodsSaxon::GetMatchRadius(){
+  if( rMatchUser > 0 ) return rMatchUser;
+  double R = max(R0, RSO);
+  if( !isNeutron ) R = max(R, Rc);
+  return R + 15.0*max(a0, aSO);   /// WS tail ~ e^{-15} ~ 3e-7 of the depth
 }
 
 void WoodsSaxon::SetNucleus(float A, float Z){
@@ -680,5 +757,368 @@ vector<double> WoodsSaxon::CalMomentumWF(double * radialWF, int L){
   }
   return mont;
 }
+
+#ifdef WS_HAS_GSL
+//==================== unbound states: phase shifts and resonances
+//
+// For E > 0 the FD equation is integrated outward at fixed E (FDEigen::Integrate,
+// the same 3-point operator as the bound states) and matched at two radii
+// r1 < r2 outside the nuclear potential to the Coulomb functions (GSL):
+//   u = A [cos(d) F_L + sin(d) G_L]   ->   tan d = (u1 F2 - u2 F1)/(u2 G1 - u1 G2)
+//
+// tan d only gives d mod pi, and a narrow resonance adds exactly pi between two
+// scan points, so it would be invisible. The node count makes d continuous:
+// with beta = atan2(F2, G2),  u(r2) = A R sin(d + beta),  so u(r2) = 0 exactly
+// when d + beta = j pi, which is exactly when a node of u crosses r2. Hence
+//   Psi = pi*(nodes of u in (0, r2]) + ((d mod pi + beta) mod pi)
+// is continuous in E and  d = Psi - beta  exactly, with beta (free Coulomb
+// waves only) smooth in E. The scan is refined wherever Psi changes by more
+// than 0.5 rad between neighbours, which resolves arbitrarily narrow resonances.
+//
+// Resonance: d rises through pi/2 (mod pi) at Er, Gamma = 2/(dd/dE) at Er.
+// Er and Gamma are found on h and h/2 separately and Richardson-extrapolated
+// (they are smooth in h; d(E) itself is not, near a narrow resonance).
+
+void WoodsSaxon::SetupScattering(){
+  gsl_set_error_handler_off();
+  SetFactor(2*mu/(hbarc*hbarc));
+  SetStep(dr);
+  hFine = dr/2;
+}
+
+/// F_L, G_L values as mantissa * exp(exponent)
+static bool CoulombFG(double eta, double x, int L, double &F, double &eF, double &G, double &eG){
+  gsl_sf_result rF, rFp, rG, rGp;
+  eF = 0; eG = 0;
+  int st = gsl_sf_coulomb_wave_FG_e(eta, x, (double)L, 0, &rF, &rFp, &rG, &rGp, &eF, &eG);
+  F = rF.val; G = rG.val;
+  return (st == GSL_SUCCESS || st == GSL_EOVRFLW) && isfinite(F) && isfinite(G);
+}
+
+void WoodsSaxon::MatchRadii(double E, double &r1, double &r2){
+  /// on the coarse grid (hence also on the fine grid).
+  /// GSL F_L, G_L are accurate (1e-15) only for k r >= 2 eta, i.e. r >= Z e^2/E (s-wave Coulomb
+  /// turning point); just inside it they are off by 1e-2..1e-5 with no error flag. So for protons
+  /// both radii are put beyond 1.02 Z e^2/E (capped at 2000 fm; below that energy delta ~ 0 anyway).
+  const double hC = dr;
+  const double k = sqrt(GetFactor()*E);
+  double rM = GetMatchRadius();
+  if( !isNeutron && Z > 0 ) rM = max(rM, min(1.02*Z*ee/E, 2000.0));
+  r1 = ceil(rM/hC)*hC;
+  const double step = min(5.0, max(0.5, M_PI/(2*k)));      /// ~ quarter wavelength
+  r2 = r1 + ceil(step/hC)*hC;
+}
+
+double WoodsSaxon::LogFG2(double k, double eta, int Lq, double r){
+  double F, eF, G, eG;
+  const double rs = (eta > 0) ? 1.02*2*eta/k : 0;   /// GSL accurate for r >= rs
+  if( r >= rs ){
+    if( !CoulombFG(eta, k*r, Lq, F, eF, G, eG) ) return NAN;
+    const double a = max(eF, eG);
+    return 2*a + log(F*F*exp(2*(eF-a)) + G*G*exp(2*(eG-a)));
+  }
+  /// under the barrier: G from rs inward by Numerov (inward is G's growing direction, stable);
+  /// F/G ~ e^{-2 S} is negligible there.  y'' = Q y,  Q = L(L+1)/r^2 + 2 eta k/r - k^2
+  const double hN = 0.01;
+  const long   ns = (long)ceil((rs - r)/hN);
+  auto Q = [&](double x){ return Lq*(Lq+1)/(x*x) + 2*eta*k/x - k*k; };
+  auto f = [&](long j){ return 1.0 - hN*hN*Q(r + j*hN)/12.0; };
+  double G0, G1;
+  if( !CoulombFG(eta, k*(r + ns*hN),     Lq, F, eF, G0, eG) ) return NAN;
+  double eG0 = eG;
+  if( !CoulombFG(eta, k*(r + (ns+1)*hN), Lq, F, eF, G1, eG) ) return NAN;
+  double logScale = eG0;
+  double yp = G1*exp(eG - eG0), y = G0;       /// y_{j+1}, y_j  (times e^{logScale})
+  double fp = f(ns+1), fi = f(ns);
+  for( long j = ns; j > 0; j-- ){
+    double fm = f(j-1);
+    double ym = ((12 - 10*fi)*y - fp*yp)/fm;
+    yp = y; y = ym; fp = fi; fi = fm;
+    if( fabs(y) > 1e100 ){ y *= 1e-100; yp *= 1e-100; logScale += 100*log(10.0); }
+  }
+  const double logG2 = 2*(logScale + log(fabs(y)));
+  /// add F^2 from GSL: only ~1e-2 accurate here, but F^2/G^2 is small (1e-4 near the barrier top)
+  double Fr, eFr, Gr, eGr;
+  if( !CoulombFG(eta, k*r, Lq, Fr, eFr, Gr, eGr) || Fr == 0 ) return logG2;
+  const double logF2 = 2*(eFr + log(fabs(Fr)));
+  return logG2 + log1p(exp(logF2 - logG2));
+}
+
+bool WoodsSaxon::PhaseOnGrid(double E, double h, double r1, double r2, double &dmod, int &nodes, double &beta){
+  const double k = sqrt(GetFactor()*E);
+  const double eta = Eta(k);
+  const int i1 = (int)round(r1/h), i2 = (int)round(r2/h);
+
+  vector<double> u;
+  Integrate(E, h, i2, u);
+
+  dmod = NAN; beta = NAN; nodes = 0;
+  double F1, eF1, G1, eG1, F2, eF2, G2, eG2;
+  if( !CoulombFG(eta, k*i1*h, L, F1, eF1, G1, eG1) ) return false;
+  if( !CoulombFG(eta, k*i2*h, L, F2, eF2, G2, eG2) ) return false;
+
+  const double aF = max(eF1, eF2), aG = max(eG1, eG2);
+  const double num = u[i1]*F2*exp(eF2-aF) - u[i2]*F1*exp(eF1-aF);  /// times e^{aF}
+  const double den = u[i2]*G1*exp(eG1-aG) - u[i1]*G2*exp(eG2-aG);  /// times e^{aG}
+  const double d = aF - aG;
+  dmod = ReduceHalfPi( (d >= 0) ? atan2(num, den*exp(-d)) : atan2(num*exp(d), den) );
+
+  const double d2 = eF2 - eG2;
+  beta = (d2 >= 0) ? atan2(F2, G2*exp(-d2)) : atan2(F2*exp(d2), G2);
+
+  for( int i = 1; i < i2; i++ ) if( u[i]*u[i+1] < 0 ) nodes++;
+  return true;
+}
+
+WoodsSaxon::PhasePoint WoodsSaxon::EvalPhase(double E){
+  PhasePoint p;
+  p.E = E;
+  p.onGrid = false;
+  p.betaC = p.deltaF = p.deltaC = p.delta = NAN;
+
+  double r1, r2, bC;
+  int nF, nC;
+  MatchRadii(E, r1, r2);
+  PhaseOnGrid(E, dr/2, r1, r2, p.dmodF, nF, p.beta);
+  PhaseOnGrid(E, dr,   r1, r2, p.dmodC, nC, bC);
+  p.PsiF = M_PI*nF + Mod0Pi(p.dmodF + p.beta);
+  p.PsiC = M_PI*nC + Mod0Pi(p.dmodC + p.beta);
+
+  p.dmodC   = Unwrap(p.dmodC, p.dmodF);
+  p.dmodErr = fabs(p.dmodF - p.dmodC)/3.;
+  /// Richardson needs delta smooth on the scale of the h vs h/2 difference. Inside a narrow
+  /// resonance the two grids put Er a fraction of Gamma apart and blending them is wrong:
+  /// fall back to h/2 there (resonance Er, Gamma are extrapolated separately in CalResonances).
+  p.dmodR = (p.dmodErr < 0.01) ? (4*p.dmodF - p.dmodC)/3. : p.dmodF;
+  return p;
+}
+
+double WoodsSaxon::PhaseShift(double Ecm, int Lq, double Jq, double *err){
+  if( Ecm <= 0 ) return NAN;
+  SetupScattering();
+  SetChannel(Lq, Jq);
+  PhasePoint p = EvalPhase(Ecm);
+  if( err ) *err = p.dmodErr;
+  return ReduceHalfPi(p.dmodR);
+}
+
+void WoodsSaxon::ScanPhase(double Emin, double Emax, double dE, vector<PhasePoint> &pts){
+  pts.clear();
+  if( Emin <= 0 ) Emin = 1e-3;
+  int nE = (int)ceil((Emax - Emin)/dE - 1e-9);
+  if( nE < 1 ) nE = 1;
+
+  /// recursive refinement: split while Psi changes by > 0.5 rad
+  std::function<void(const PhasePoint&, const PhasePoint&, int)> refine =
+    [&](const PhasePoint &a, const PhasePoint &b, int depth){
+      if( fabs(b.PsiF - a.PsiF) > 0.5 && (b.E - a.E) > 1e-15*max(1.0, b.E) && depth < 120 ){
+        PhasePoint m = EvalPhase(0.5*(a.E + b.E));
+        refine(a, m, depth+1);
+        refine(m, b, depth+1);
+      }else{
+        pts.push_back(b);
+      }
+    };
+
+  PhasePoint prev = EvalPhase(Emin);
+  prev.onGrid = true;
+  pts.push_back(prev);
+  for( int j = 1; j <= nE; j++ ){
+    PhasePoint cur = EvalPhase(min(Emin + j*dE, Emax));
+    cur.onGrid = true;
+    refine(prev, cur, 0);
+    prev = cur;
+  }
+
+  /// continuous beta; branch fixed so that delta(Emin) is in (-pi/2, pi/2]
+  for( size_t i = 0; i < pts.size(); i++ ){
+    PhasePoint &q = pts[i];
+    q.betaC  = (i == 0) ? q.PsiF - ReduceHalfPi(q.dmodF) : Unwrap(q.beta, pts[i-1].betaC);
+    q.deltaF = q.PsiF - q.betaC;
+    q.deltaC = q.PsiC - q.betaC;
+    q.delta  = (fabs(q.deltaF - q.deltaC) < 0.03) ? (4*q.deltaF - q.deltaC)/3. : q.deltaF;
+  }
+}
+
+int WoodsSaxon::CalResonances(int maxL, double Emax, double Emin, double dE, bool debug){
+
+  resEnergy.clear(); resWidth.clear(); resWidthSlope.clear(); resWidthQB.clear(); resL.clear(); resJ.clear(); resNode.clear(); resOrbString.clear();
+  SetupScattering();
+  const char * orbLetter = "spdfghijklmnoqrtu";
+  const double rCut = RCut();
+
+  struct Res { double E, G; int L, n; double J; double Gs, Gq; };
+  vector<Res> found;
+
+  for( int Lq = 0; Lq <= maxL; Lq++ ){
+    for( double Jq = Lq + 0.5; Jq >= fabs(Lq - 0.5); Jq -= 1. ){
+      if( VSO == 0. && Jq < Lq + 0.5 ) continue;
+      SetChannel(Lq, Jq);
+
+      vector<PhasePoint> pts;
+      ScanPhase(Emin, Emax, dE, pts);
+      if( debug ) printf("   L=%d J=%.1f : %zu phase points\n", Lq, Jq, pts.size());
+
+      for( size_t i = 0; i + 1 < pts.size(); i++ ){
+        const PhasePoint &a = pts[i], &b = pts[i+1];
+        double na = floor((a.deltaF - M_PI/2)/M_PI), nb = floor((b.deltaF - M_PI/2)/M_PI);
+        if( !(nb > na) ) continue;                   /// upward crossing of pi/2 (mod pi), on h/2
+        const double target = M_PI/2 + (na+1)*M_PI;
+
+        /// continuous delta on grid g (1 = h/2, 0 = h) at any E: Psi_g - beta, beta continued
+        /// linearly from the bracket (beta is a smooth free-Coulomb quantity)
+        const double betaSlope = (b.betaC - a.betaC)/(b.E - a.E);
+        auto deltaG = [&](double E, int g){
+          PhasePoint m = EvalPhase(E);
+          double bc = Unwrap(m.beta, a.betaC + betaSlope*(E - a.E));
+          return (g ? m.PsiF : m.PsiC) - bc;
+        };
+        auto bisect = [&](double lo, double hi, int g){
+          for( int it = 0; it < 200 && hi - lo > 1e-15*max(1.0, hi); it++ ){
+            double mid = 0.5*(lo + hi);
+            if( deltaG(mid, g) < target ) lo = mid; else hi = mid;
+          }
+          return 0.5*(lo + hi);
+        };
+        /// Gamma = 2 / (d delta/dE) at Er, step shrunk until well below Gamma
+        auto width = [&](double Er, int g){
+          double s = min(1e-4, 0.25*Er), Gam = -1;
+          for( int it = 0; it < 40; it++ ){
+            double slope = (deltaG(Er + s, g) - deltaG(Er - s, g))/(2*s);
+            if( slope <= 0 ) return -1.0;
+            Gam = 2.0/slope;
+            if( s <= Gam/50 || s < 1e-15 ) break;
+            s = min(Gam/200, 0.25*Er);
+          }
+          return Gam;
+        };
+
+        const double ErF = bisect(a.E, b.E, 1);
+        const double GF  = width(ErF, 1);
+
+        /// coarse grid: its crossing can lie outside [a,b]; expand a bracket around ErF
+        double ErC = NAN, GC = -1;
+        if( GF > 0 ){
+          double w = max(GF, 1e-12*max(1.0, ErF));
+          for( int it = 0; it < 80; it++ ){
+            double lo = max(ErF - w, 0.5*ErF), hi = ErF + w;
+            if( deltaG(lo, 0) < target && deltaG(hi, 0) >= target ){ ErC = bisect(lo, hi, 0); break; }
+            if( lo <= 0.5*ErF && hi > 2*ErF ) break;
+            w *= 2;
+          }
+          if( isfinite(ErC) ) GC = width(ErC, 0);
+        }
+        double Er = ErF, Gslope = GF;
+        if( GF > 0 && isfinite(ErC) && GC > 0 ){
+          Er     = (4*ErF - ErC)/3.;
+          Gslope = (4*GF  - GC )/3.;
+        }
+
+        /// quasi-bound (Gamow) width: u normalized inside R = rCut,
+        /// Gamma = (hbar^2 k/mu) u(R)^2 / (F_L^2 + G_L^2)(R) = (2k/F) u(R)^2 / (F^2+G^2)
+        double Gqb = -1;
+        {
+          const int iR = (int)round(rCut/hFine);
+          const double R = iR*hFine;
+          vector<double> uq;
+          Integrate(Er, hFine, iR, uq);
+          double nrm = 0;
+          for( int j = 1; j < iR; j++ ) nrm += uq[j]*uq[j];
+          nrm = (nrm + 0.5*uq[iR]*uq[iR])*hFine;
+          const double k = sqrt(GetFactor()*Er);
+          const double lfg = LogFG2(k, Eta(k), Lq, R);
+          if( nrm > 0 && isfinite(lfg) ) Gqb = (2*k/GetFactor()) * uq[iR]*uq[iR]/nrm * exp(-lfg);
+        }
+
+        /// adopted width: the phase-slope (observed) width, checked against ws.py to <1e-3.
+        /// It needs E resolution << Gamma and becomes noise below Gamma/Er ~ 1e-10; there
+        /// (Gamow Gamma/Er < 1e-9) the Gamow width is used. The Gamow formula is only
+        /// approximate: 1-40% off (worse for large barriers / high L), so it is a fallback.
+        double Gam = Gslope;
+        if( Gslope <= 0 || (Gqb > 0 && Gqb < 1e-9*Er) ) Gam = Gqb;
+        if( Gam <= 0 ) continue;
+        if( debug ) printf("      h/2: Er %.10f G %.5e | h: Er %.10f G %.5e | Gqb %.5e\n", ErF, GF, ErC, GC, Gqb);
+
+        /// node label: nodes of u at Er inside rCut
+        vector<double> u;
+        int iCut = (int)ceil(rCut/hFine);
+        Integrate(Er, hFine, iCut+1, u);
+        int nodes = 0;
+        for( int j = 1; j < iCut; j++ ) if( u[j]*u[j+1] < 0 ) nodes++;
+
+        if( debug ) printf("      Er = %.8f MeV, Gamma = %.4e MeV, nodes %d\n", Er, Gam, nodes);
+        found.push_back({Er, Gam, Lq, nodes, Jq, Gslope, Gqb});
+      }
+    }
+  }
+
+  sort(found.begin(), found.end(), [](const Res &x, const Res &y){ return x.E < y.E; });
+  for( const Res &r : found ){
+    char buffer[100];
+    snprintf(buffer, sizeof(buffer), "%d%c%d/2", r.n, orbLetter[min(r.L,16)], (int)round(2*r.J));
+    resEnergy.push_back(r.E);
+    resWidth.push_back(r.G);
+    resWidthSlope.push_back(r.Gs);
+    resWidthQB.push_back(r.Gq);
+    resL.push_back(r.L);
+    resJ.push_back(r.J);
+    resNode.push_back(r.n);
+    resOrbString.push_back(buffer);
+  }
+  return (int)found.size();
+}
+
+void WoodsSaxon::PrintResonances(){
+  printf("================ unbound states (phase shift crosses pi/2 upward), nuclear match radius %.2f fm\n", GetMatchRadius());
+  printf("  Gamma = G_slope = 2/(d delta/dE); G_QB (Gamow, approximate) only where unresolvable: Gamma/Er < 1e-9 or G_slope = -1\n");
+  printf("  | %8s,  %12s | %12s | %12s | %12s\n", "orbital", "Er [MeV]", "Gamma [MeV]", "G_slope", "G_QB");
+  for( int i = 0; i < (int)resEnergy.size(); i++ ){
+    printf("%2d| %8s,  %12.6f | %12.4e | %12.4e | %12.4e %s\n", i, resOrbString[i].c_str(), resEnergy[i], resWidth[i],
+           resWidthSlope[i], resWidthQB[i], resWidth[i] > resEnergy[i] ? "(broad: Gamma > Er)" : "");
+  }
+}
+
+void WoodsSaxon::SavePhaseShifts(string saveFileName, int maxL, double Emin, double Emax, double dE){
+
+  printf("-----------------------------------------------\n");
+  printf(" save phase shifts [deg] in %s \n", saveFileName.c_str());
+  SetupScattering();
+
+  vector<string> names;
+  vector<vector<double>> cols;
+  vector<double> Egrid;
+  const char * orbLetter = "spdfghijklmnoqrtu";
+
+  for( int Lq = 0; Lq <= maxL; Lq++ ){
+    for( double Jq = Lq + 0.5; Jq >= fabs(Lq - 0.5); Jq -= 1. ){
+      if( VSO == 0. && Jq < Lq + 0.5 ) continue;
+      SetChannel(Lq, Jq);
+      vector<PhasePoint> pts;
+      ScanPhase(Emin, Emax, dE, pts);
+      vector<double> col, eg;
+      for( const PhasePoint &p : pts ) if( p.onGrid ){ col.push_back(p.delta*180/M_PI); eg.push_back(p.E); }
+      char buffer[20];
+      snprintf(buffer, sizeof(buffer), "%c%d/2", orbLetter[min(Lq,16)], (int)round(2*Jq));
+      names.push_back(buffer);
+      cols.push_back(col);
+      Egrid = eg;
+    }
+  }
+
+  FILE * out = fopen(saveFileName.c_str(), "w");
+  fprintf(out, "#  V0: %6.2f MeV,  R0: %6.2f fm,  a0: %6.2f fm\n", V0,  R0, a0);
+  fprintf(out, "# VSO: %6.2f MeV, RSO: %6.2f fm, aSO: %6.2f fm,  Z: %.0f, Rc: %6.2f fm\n", VSO, RSO, aSO, isNeutron ? 0. : Z, Rc);
+  fprintf(out, "# nuclear phase shift relative to point Coulomb [deg], continuous in E\n");
+  fprintf(out, "#%11s", "E[MeV]");
+  for( auto &n : names ) fprintf(out, " %12s", n.c_str());
+  fprintf(out, "\n");
+  for( size_t i = 0; i < Egrid.size(); i++ ){
+    fprintf(out, "%12.5f", Egrid[i]);
+    for( auto &c : cols ) fprintf(out, " %12.5f", c[i]);
+    fprintf(out, "\n");
+  }
+  fclose(out);
+}
+#endif
 
 #endif

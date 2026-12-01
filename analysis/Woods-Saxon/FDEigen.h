@@ -82,6 +82,11 @@ public:
   /// all eigenvalues below Vasym, sorted by n. Returns the number of levels.
   int Solve(std::vector<Level> &out);
 
+  /// regular solution of the same FD equation at a fixed E (no eigenvalue condition),
+  /// e.g. a scattering state for E > Vasym:  u[0] = 0, u[1] = 1,
+  /// u[i+1] = 2u_i - u_{i-1} + F h^2 (Veff_i - E) u_i,  i = 0..Nb.  Overall scale arbitrary.
+  void Integrate(double E, double h, int Nb, std::vector<double> &u);
+
   /// number of eigenvalues below E of H built from V[0..Nb] (rows 1..Nb-1), c = 1/(F h^2)
   static int SturmCount(const std::vector<double> &V, double c, int Nb, double E);
   /// n-th eigenvalue by bisection in (lo, hi)
@@ -167,6 +172,19 @@ void FDEigen::EigenVector(const std::vector<double> &V, double F, double h, int 
   for( int i = 1; i < Nb; i++ ) nrm += u[i]*u[i];
   nrm = std::sqrt(nrm*h);
   for( int i = 0; i <= Nb; i++ ) u[i] /= nrm;
+}
+
+void FDEigen::Integrate(double E, double h, int Nb, std::vector<double> &u){
+  std::vector<double> V;
+  BuildVeff(h, Nb, V);
+  const double Fh2 = F_*h*h;
+  u.assign(Nb+1, 0.0);
+  if( Nb < 1 ) return;
+  u[1] = 1;
+  for( int i = 1; i < Nb; i++ ){
+    u[i+1] = 2*u[i] - u[i-1] + Fh2*(V[i]-E)*u[i];
+    if( std::fabs(u[i+1]) > 1e150 ) for( int k = 0; k <= i+1; k++ ) u[k] *= 1e-150;
+  }
 }
 
 int FDEigen::Solve(std::vector<Level> &out){
