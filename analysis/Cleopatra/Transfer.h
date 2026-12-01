@@ -51,6 +51,13 @@ void Transfer(
   vector<float> ExAList = reactionConfig.beamEx;
   int nExA = (int) ExAList.size();
 
+  /// charge states, each event picks one uniformly. qbList[0] is the nominal one,
+  /// assumed by reactionNominal, the e-z slope, the line lists and reaction.dat.
+  const vector<int> qbList = reactionConfig.recoilLightCharge;
+  const vector<int> qBList = reactionConfig.recoilHeavyCharge;
+  const int nqb = (int) qbList.size();
+  const int nqB = (int) qBList.size();
+
   //############################################# Set HELIOS
   printf("\e[32m#################################### HELIOS configuration\e[0m\n");   
   HELIOS helios;
@@ -64,8 +71,11 @@ void Transfer(
   double    mb = reaction.GetMass_b();
   double   pCM = reaction.GetMomentumbCM();
   double     q = TMath::Sqrt(mb*mb + pCM*pCM); ///energy of light recoil in center of mass
-  double slope = 299.792458 * reaction.GetCharge_b() * abs(helios.GetBField()) / TMath::TwoPi() * betaRect / 1000.; /// MeV/mm
-  printf("                       e-z slope : %f MeV/mm\n", slope);   
+  double slope = 299.792458 * reactionNominal.GetChargeState_b() * abs(helios.GetBField()) / TMath::TwoPi() * betaRect / 1000.; /// MeV/mm
+  printf("                       e-z slope : %f MeV/mm (q = %d+)\n", slope, qbList[0]);
+  for( int iq = 1; iq < nqb; iq++ ){
+    printf("                       e-z slope : %f MeV/mm (q = %d+)\n", slope * qbList[iq] / qbList[0], qbList[iq]);
+  }
   double intercept = q/gamma - mb; // MeV
   printf("    e-z intercept (ground state) : %f MeV\n", intercept); 
 
@@ -76,7 +86,7 @@ void Transfer(
 
     printf("=========== save key reaction constants to %s \n", filename.Data());
     fprintf(keyParaOut, "%-15.4f  //%s\n", reaction.GetMass_b(), "mass_b");
-    fprintf(keyParaOut, "%-15d  //%s\n",   reaction.GetCharge_b(), "charge_b");
+    fprintf(keyParaOut, "%-15d  //%s\n",   reactionNominal.GetChargeState_b(), "charge_b");
     fprintf(keyParaOut, "%-15.8f  //%s\n", reaction.GetReactionBeta(), "betaCM");
     fprintf(keyParaOut, "%-15.4f  //%s\n", reaction.GetCMTotalEnergy(), "Ecm");
     fprintf(keyParaOut, "%-15.4f  //%s\n", reaction.GetMass_B(), "mass_B");
@@ -243,11 +253,17 @@ void Transfer(
   str = " -15 = cannot find hit on array\n"; hitMeaning.AddLine(str.Data());
   str = " -20 = unknown\n"; hitMeaning.AddLine(str.Data());
   str = "===========================================\n"; hitMeaning.AddLine(str.Data());
-  
+  str = Form(" charge states (uniform) qb : %s, qB : %s\n", ChargeStatesToString(qbList).c_str(), ChargeStatesToString(qBList).c_str()); hitMeaning.AddLine(str.Data());
+  str = Form(" ExCal assumes qb = %d+, ExCal_E(XY) uses the true qb\n", qbList[0]); hitMeaning.AddLine(str.Data());
+
   hitMeaning.Write("hitMeaning");
 
   int hit; /// the output of Helios.CalHit
   tree->Branch("hit", &hit, "hit/I");
+
+  int qb, qB; /// charge state of light and heavy recoil of this event
+  tree->Branch("qb", &qb, "qb/I");
+  tree->Branch("qB", &qB, "qB/I");
   
   double thetab, phib, Tb;
   double thetaB, phiB, TB;
@@ -427,67 +443,56 @@ void Transfer(
   fList->Write("fList", TObject::kSingleKey);
   printf(" %d e-z infinte-small detector functions\n", n);
   
-  //--- cal modified f
-  TObjArray * fxList = new TObjArray();
-  TGraph ** fx = new TGraph*[n];
-  vector<double> px, py;
-  int countfx = 0;
-  for( int j = 0 ; j < n; j++){
+  //--- cal modified f (e-z) and thetaCM-z for finite-size detector.
+  /// isEZ = true -> e vs z, false -> thetaCM vs z. slopeQ = e-z slope of the charge state.
+  auto MakeFiniteSizeLines = [&](bool isEZ, double slopeQ, TString suffix, int color) -> TObjArray * {
+    TObjArray * list = new TObjArray();
+    vector<double> px, py;
     double a = helios.GetDetRadius();
-    double q = TMath::Sqrt(mb*mb + kCM[j] * kCM[j] );
-    px.clear();
-    py.clear();
-    countfx = 0;
-    for(int i = 0; i < 100; i++){
-      double thetacm = TMath::Pi()/TMath::Log(100) * (TMath::Log(100) - TMath::Log(100-i)) ;//using log scale, for more point in small angle.
-      double temp = TMath::TwoPi() * slope / betaRect / kCM[j] * a / TMath::Sin(thetacm); 
-      double pxTemp = betaRect /slope * (gamma * betaRect * q - gamma * kCM[j] * TMath::Cos(thetacm)) * (1 - TMath::ASin(temp)/TMath::TwoPi()) ;
-      double pyTemp = gamma * q - mb - gamma * betaRect * kCM[j] * TMath::Cos(thetacm);   
-      if( TMath::IsNaN(pxTemp) || TMath::IsNaN(pyTemp) ) continue;
-      px.push_back(pxTemp);
-      py.push_back(pyTemp);
-      countfx ++;
+    for( int j = 0 ; j < n; j++){
+      double q = TMath::Sqrt(mb*mb + kCM[j] * kCM[j] );
+      px.clear();
+      py.clear();
+      for(int i = 0; i < 100; i++){
+        double thetacm = isEZ ? TMath::Pi()/TMath::Log(100) * (TMath::Log(100) - TMath::Log(100-i)) /// log scale, for more point in small angle.
+                              : (i + 8.) * TMath::DegToRad();
+        double temp = TMath::TwoPi() * slopeQ / betaRect / kCM[j] * a / TMath::Sin(thetacm);
+        double pxTemp = betaRect /slopeQ * (gamma * betaRect * q - gamma * kCM[j] * TMath::Cos(thetacm)) * (1 - TMath::ASin(temp)/TMath::TwoPi()) ;
+        double pyTemp = isEZ ? gamma * q - mb - gamma * betaRect * kCM[j] * TMath::Cos(thetacm)
+                             : thetacm * TMath::RadToDeg();
+        if( TMath::IsNaN(pxTemp) || TMath::IsNaN(pyTemp) ) continue;
+        px.push_back(pxTemp);
+        py.push_back(pyTemp);
+      }
+      TGraph * g = new TGraph((int) px.size(), &px[0], &py[0]);
+      g->SetName(Form("%s%d%s", isEZ ? "fx" : "tx", j, suffix.Data()));
+      g->SetLineColor(color);
+      list->Add(g);
+      printf(isEZ ? "," : "*");
     }
+    return list;
+  };
 
-    fx[j] = new TGraph(countfx, &px[0], &py[0]);
-    name.Form("fx%d", j);
-    fx[j]->SetName(name);
-    fx[j]->SetLineColor(4);
-    fxList->Add(fx[j]);
-    printf(",");
-  }
+  TObjArray * fxList = MakeFiniteSizeLines(true, slope, "", 4);
   fxList->Write("fxList", TObject::kSingleKey);
   printf(" %d e-z finite-size detector functions\n", n);
 
-  //--- cal modified thetaCM vs z
-  TObjArray * txList = new TObjArray();
-  TGraph ** tx = new TGraph*[n];
-  for( int j = 0 ; j < n; j++){
-    double a = helios.GetDetRadius();
-    double q = TMath::Sqrt(mb*mb + kCM[j] * kCM[j] );
-    px.clear();
-    py.clear();
-    countfx = 0;
-    for(int i = 0; i < 100; i++){
-      double thetacm = (i + 8.) * TMath::DegToRad();
-      double temp = TMath::TwoPi() * slope / betaRect / kCM[j] * a / TMath::Sin(thetacm); 
-      double pxTemp = betaRect /slope * (gamma * betaRect * q - gamma * kCM[j] * TMath::Cos(thetacm)) * (1 - TMath::ASin(temp)/TMath::TwoPi());
-      double pyTemp = thetacm * TMath::RadToDeg();   
-      if( TMath::IsNaN(pxTemp) || TMath::IsNaN(pyTemp) ) continue;
-      px.push_back(pxTemp);
-      py.push_back(pyTemp);
-      countfx ++;
-    }
-
-    tx[j] = new TGraph(countfx, &px[0], &py[0]);
-    name.Form("tx%d", j);
-    tx[j]->SetName(name);
-    tx[j]->SetLineColor(4);
-    txList->Add(tx[j]);
-    printf("*");
-  }
+  TObjArray * txList = MakeFiniteSizeLines(false, slope, "", 4);
   txList->Write("txList", TObject::kSingleKey);
   printf(" %d thetaCM-z for finite-size detector functions\n", n);
+
+  /// the other light charge states, fxList_q5, txList_q5, ...
+  /// color 4 is used by q[0]; avoid 0 (white), 4, and 10 (white)
+  for( int iq = 1; iq < nqb; iq++ ){
+    int color = iq + 5; if( color >= 10 ) color += 1;
+    double slopeQ = slope * qbList[iq] / qbList[0];
+    TString suffix = Form("_q%d", qbList[iq]);
+    TObjArray * fxListQ = MakeFiniteSizeLines(true,  slopeQ, suffix, color);
+    TObjArray * txListQ = MakeFiniteSizeLines(false, slopeQ, suffix, color);
+    fxListQ->Write("fxList" + suffix, TObject::kSingleKey);
+    txListQ->Write("txList" + suffix, TObject::kSingleKey);
+    printf(" e-z and thetaCM-z lines for q = %d+\n", qbList[iq]);
+  }
   
   //========timer
   TBenchmark clock;
@@ -530,7 +535,12 @@ void Transfer(
         Ex = ExKnown[ExID]+ (ExWidth[ExID] == 0 ? 0 : gRandom->Gaus(0, ExWidth[ExID]));
       }
       reaction.SetExB(Ex);
-  
+
+      //==== Set charge states, uniform. reaction (true) gets the event's qb for ExCal_E(XY)
+      qb = qbList[ nqb == 1 ? 0 : gRandom->Integer(nqb) ];
+      qB = qBList[ nqB == 1 ? 0 : gRandom->Integer(nqB) ];
+      reaction.SetChargeState_b(qb);
+
       //==== Set incident beam
       KEA = reactionConfig.beamEnergy;
       if( reactionConfig.beamEnergySigma == 0 ){
@@ -608,7 +618,7 @@ void Transfer(
 
     //======= Decay of particle-B
     int decayID = 0;
-    int new_zB  = reactionConfig.recoilHeavyZ;
+    int new_qB  = qB; /// charge state of the particle arriving at the recoil detector
     if( reactionConfig.isDecay){
       
       //decayID = decay.CalDecay(PB, Ex, 0, phiCM + TMath::Pi()/2.); // decay to ground state
@@ -617,7 +627,9 @@ void Transfer(
         PB = decay.GetDaugther_D();
         //decayTheta = decay.GetAngleChange();
         decayTheta = decay.GetThetaCM();
-        new_zB = reactionConfig.heavyDecayZ;
+        /// fully stripped B -> fully stripped D, otherwise D cannot exceed its own Z
+        new_qB = ( qB == reactionConfig.recoilHeavyZ ) ? reactionConfig.heavyDecayZ
+                                                       : TMath::Min(qB, reactionConfig.heavyDecayZ);
       }else{
         decayTheta = TMath::QuietNaN();
       }
@@ -639,8 +651,8 @@ void Transfer(
     ///printf(" thetaCM : %f \n", thetaCM * TMath::RadToDeg());
     
     if( Tb > 0  || TB > 0 ){
-      helios.CalArrayHit(Pb, reaction.GetCharge_b());
-      helios.CalRecoilHit(PB, new_zB);
+      helios.CalArrayHit(Pb, qb);
+      helios.CalRecoilHit(PB, new_qB);
       hit = 2;
       while( hit > 1 ){   hit = helios.DetAcceptance(); } /// while hit > 1, goto next loop;
       
@@ -732,7 +744,8 @@ void Transfer(
           
           Td = Pd.E() - Pd.M();
           
-          helios.CalRecoilHit(Pd, reactionConfig.heavyDecayZ);
+          /// d = B - D, so Z_d = Z_B - Z_D (fully stripped)
+          helios.CalRecoilHit(Pd, reactionConfig.recoilHeavyZ - reactionConfig.heavyDecayZ);
           
           trajectory orb_d = helios.GetTrajectory_B();
           rhoRecoil_d = orb_d.R;

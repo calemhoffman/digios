@@ -10,6 +10,7 @@
 #include <iostream>
 #include <vector>
 #include <string>
+#include <algorithm>
 
 struct DetGeo{
    
@@ -77,7 +78,12 @@ struct ReactionConfig{
   int heavyDecayZ;     ///decayNucleus_Z
   bool isRedo;         ///isReDo
   std::vector<float> beamEx;        ///excitation_energy_of_A[MeV]
-  
+
+  /// charge states, found by tag anywhere in the file, -1 = fully stripped = Z.
+  /// the first light charge state is the one assumed in reconstruction.
+  std::vector<int> recoilLightCharge;  ///recoil_light_charge_states
+  std::vector<int> recoilHeavyCharge;  ///recoil_heavy_charge_states
+
 
 };
 
@@ -253,6 +259,29 @@ void PrintDetGeo(DetGeo detGeo){
 
 }
 
+/// -1 -> Z (fully stripped); 0 or > Z -> Z with a warning; drop duplicates (keep order); empty -> {Z}
+std::vector<int> CleanChargeStates(const std::vector<int> & input, int Z, const char * who){
+  std::vector<int> output;
+  for( size_t k = 0; k < input.size(); k++ ){
+    int q = input[k];
+    if( q == -1 ) q = Z;
+    if( q <= 0 || q > Z ){
+      printf("\e[31m !!! %s charge state %d is invalid (Z = %d), use %d.\e[0m\n", who, input[k], Z, Z);
+      q = Z;
+    }
+    if( std::find(output.begin(), output.end(), q) == output.end() ) output.push_back(q);
+  }
+  if( output.empty() ) output.push_back(Z);
+  return output;
+}
+
+std::string ChargeStatesToString(const std::vector<int> & qList){
+  std::string output;
+  for( size_t k = 0; k < qList.size(); k++ ) output += std::to_string(qList[k]) + "+ ";
+  if( !output.empty() ) output.pop_back();
+  return output;
+}
+
 ReactionConfig LoadReactionConfig(TMacro * macro){
 
   ReactionConfig reaction;
@@ -263,13 +292,33 @@ ReactionConfig LoadReactionConfig(TMacro * macro){
 
   int numLine = macro->GetListOfLines()->GetSize();
 
-  for( int i = 0; i < numLine; i ++){
+  /// i = index of the positional lines. The charge-state lines are identified by
+  /// their tag, can be anywhere, and do not count, so an old file without them still works.
+  int i = -1;
+  for( int iLine = 0; iLine < numLine; iLine ++){
 
-    std::vector<std::string> str = SplitStr(macro->GetListOfLines()->At(i)->GetName(), " ");
+    std::string line = macro->GetListOfLines()->At(iLine)->GetName();
+    std::vector<std::string> str = SplitStr(line, " ");
 
-    ///printf("%d | %s\n", i,  str[0].c_str());
+    ///printf("%d | %s\n", iLine,  str[0].c_str());
 
     if( str[0].find_first_of("#") == 0 ) break;
+
+    size_t commentPos = line.find("//");
+    std::string comment = commentPos == std::string::npos ? "" : line.substr(commentPos);
+    bool isLightCharge = comment.find("recoil_light_charge") != std::string::npos;
+    bool isHeavyCharge = comment.find("recoil_heavy_charge") != std::string::npos;
+    if( isLightCharge || isHeavyCharge ){
+      std::vector<int> &qList = isLightCharge ? reaction.recoilLightCharge : reaction.recoilHeavyCharge;
+      for( size_t k = 0; k < str.size(); k++ ){
+        if( str[k].find("//") == 0 ) break;
+        if( str[k].empty() ) continue;
+        qList.push_back( atoi(str[k].c_str()) ); /// atoi("6+") = 6
+      }
+      continue;
+    }
+
+    i++;
 
     if( i == 0 ) reaction.beamA           = atoi(str[0].c_str());
     if( i == 1 ) reaction.beamZ           = atoi(str[0].c_str());
@@ -318,7 +367,10 @@ ReactionConfig LoadReactionConfig(TMacro * macro){
 
   reaction.recoilHeavyA = reaction.beamA + reaction.targetA - reaction.recoilLightA;
   reaction.recoilHeavyZ = reaction.beamZ + reaction.targetZ - reaction.recoilLightZ;
-  
+
+  reaction.recoilLightCharge = CleanChargeStates(reaction.recoilLightCharge, reaction.recoilLightZ, "light recoil");
+  reaction.recoilHeavyCharge = CleanChargeStates(reaction.recoilHeavyCharge, reaction.recoilHeavyZ, "heavy recoil");
+
   return reaction;
 
 }
@@ -329,6 +381,11 @@ void PrintReactionConfig(ReactionConfig reaction){
   printf("   beam : A = %3d, Z = %2d \n", reaction.beamA, reaction.beamZ);
   printf(" target : A = %3d, Z = %2d \n", reaction.targetA, reaction.targetZ);
   printf("  light : A = %3d, Z = %2d \n", reaction.recoilLightA, reaction.recoilLightZ);
+  printf("  heavy : A = %3d, Z = %2d \n", reaction.recoilHeavyA, reaction.recoilHeavyZ);
+  printf(" charge states (uniform) | light : %s (%d+ used for reconstruction) | heavy : %s \n",
+         ChargeStatesToString(reaction.recoilLightCharge).c_str(),
+         reaction.recoilLightCharge.empty() ? reaction.recoilLightZ : reaction.recoilLightCharge[0],
+         ChargeStatesToString(reaction.recoilHeavyCharge).c_str());
 
   printf(" beam Energy : %.2f +- %.2f MeV/u, dE/E = %5.2f %%\n", reaction.beamEnergy, reaction.beamEnergySigma, reaction.beamEnergySigma/reaction.beamEnergy);
   printf("       Angle : %.2f +- %.2f mrad\n", reaction.beamAngle, reaction.beamAngleSigma);

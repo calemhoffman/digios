@@ -17,7 +17,8 @@
 /////              pEElum1R,          /// 16
 /////              pElum1RThetaCM,    /// 17
 /////              pBeamXY,           /// 18
-/////              pEmpty };          /// 19
+/////              pChargeState,      /// 19   ExCal split by light charge state qb, and (qb, qB) count table
+/////              pEmpty };          /// 20
 /////=============================================== User Config
 {pEZ, pExCal2, pThetaCM, pRecoilRZ, break, pBeamXY, pArrayXY, pInfo, pRecoilRThetaCM}   //Canvas config
 hit == 1 && loop <= 1 && thetaCM > 10
@@ -29,4 +30,5 @@ false          //isOverRideEx
 ///============================== example of gate
 hit == 1 && loop <= 1 && thetaCM > 10 && detRowID == 0
 hit == 1 && loop <= 1
+hit == 1 && loop <= 1 && qb == 6 && qB == 6
 15 < rhoElum1 && rhoElum1 < 50 && rhoElum2 > 60

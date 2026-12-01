@@ -523,6 +523,14 @@ void MyMainFrame::Command(int ID) {
      editor->AddLine("");
      editor->AddLine("5) If the transfer.root is already here, simply Plot Simulation.");
      editor->AddLine("");
+     editor->AddLine("6) Charge states, optional rows in reaction Config (any position) :");
+     editor->AddLine("      6+ 5+ 4+   //recoil_light_charge_states");
+     editor->AddLine("      -1         //recoil_heavy_charge_states");
+     editor->AddLine("      -1 = fully stripped = Z. Missing row = fully stripped.");
+     editor->AddLine("      Each event picks one charge state uniformly -> branches qb, qB.");
+     editor->AddLine("      ExCal assumes the 1st light charge state, ExCal_E uses the true one.");
+     editor->AddLine("      Plot pChargeState in Config Simulation Plot to split by qb.");
+     editor->AddLine("");
      editor->AddLine("========================= For DWBA ");
      editor->AddLine("");
      editor->AddLine("1) Only need to change the DWBA setting.");

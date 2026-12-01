@@ -21,5 +21,7 @@ false           //isDacay
 32               //decayNucleus_A
 14               //decayNucleus_Z
 false           //isReDo
+-1              //recoil_light_charge_states_[list,_-1_=_fully_stripped]
+-1              //recoil_heavy_charge_states_[list,_-1_=_fully_stripped]
 0.0           //excitation_energy_of_A[MeV]
 #===== end of file

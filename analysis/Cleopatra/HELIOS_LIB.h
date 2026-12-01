@@ -56,6 +56,10 @@ public:
    int GetCharge_a(){return za;}
    int GetCharge_b(){return zb;}
    int GetCharge_B(){return zB;}
+
+   /// ionic charge state of b, used for the e-z slope in CalExThetaCM. Setb() resets it to Z.
+   void SetChargeState_b(int q){ qb = q;}
+   int  GetChargeState_b(){return qb;}
    
    double GetCMTotalKE() {return Etot - mA - ma;}
    double GetQValue()    {return mA + ExA + ma - mb - mB - ExB;}
@@ -94,6 +98,7 @@ private:
    double mA, ma, mb, mB;
    int AA, Aa, Ab, AB;
    int zA, za, zb, zB;
+   int qb; /// charge state of b, = zb when fully stripped
    double TA, T; // TA = KE of A pre u, T = total energy
    double ExA, ExB;
    double Ex, thetaCM; //calculated Ex using inverse mapping from e and z to thetaCM
@@ -170,6 +175,7 @@ void TransferReaction::Setb(int A, int Z){
   mb = temp.Mass;
   Ab = A;
   zb = Z;
+  qb = Z;
   nameb = temp.Name;
   isReady = false;
   isBSet = false;
@@ -211,6 +217,7 @@ void TransferReaction::SetReactionFromFile(string settingFile){
      Seta(reaction.targetA, reaction.targetZ);
      Setb(reaction.recoilLightA, reaction.recoilLightZ);
      SetB(reaction.recoilHeavyA, reaction.recoilHeavyZ);
+     SetChargeState_b(reaction.recoilLightCharge[0]); /// the nominal charge state
 
      SetIncidentEnergyAngle(reaction.beamEnergy, 0, 0);
      CalReactionConstant();
@@ -343,7 +350,7 @@ int TransferReaction::CalExThetaCM(double e, double z, double Bfield, double a,
    double mass = mb;
    double massB = mB;
    double y = e + mass;
-   double slope = 299.792458 * zb * abs(Bfield) / TMath::TwoPi() * beta / 1000.; // MeV/mm;
+   double slope = 299.792458 * qb * abs(Bfield) / TMath::TwoPi() * beta / 1000.; // MeV/mm;
    double alpha = slope/beta;
    // effective detector distance seen from an off-axis vertex.
    // must match HELIOS::CalArrayHit, otherwise generation and reconstruction disagree.

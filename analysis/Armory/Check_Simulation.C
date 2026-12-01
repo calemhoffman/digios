@@ -48,7 +48,8 @@ enum plotID { pEZ,               /// 0
               pEElum1R,          /// 16
               pElum1RThetaCM,    /// 17
               pBeamXY,           /// 18
-              pEmpty };          /// 19
+              pChargeState,      /// 19
+              pEmpty };          /// 20
 plotID StringToPlotID(TString str);
 void Check_Simulation(TString filename = "transfer.root",
                       TString configFile = "../Armory/Check_Simulation_Config.txt",
@@ -122,6 +123,13 @@ void Check_Simulation(TString filename = "transfer.root",
    double xBeamSigma = reactionConfig.beamXSigma;
    double yBeamSigma = reactionConfig.beamYSigma;
    printf("             beam position : (%5.2f +- %4.2f, %5.2f +- %4.2f) mm \n", xBeam, xBeamSigma, yBeam, yBeamSigma);
+
+   /// an old file has no charge-state lines -> both lists are {Z}
+   const vector<int> qbList = reactionConfig.recoilLightCharge;
+   const vector<int> qBList = reactionConfig.recoilHeavyCharge;
+   TString qbStr = ChargeStatesToString(qbList);
+   TString qBStr = ChargeStatesToString(qBList);
+   printf("             charge states : light %s (ExCal assumes %d+), heavy %s \n", qbStr.Data(), qbList[0], qBStr.Data());
 
    gStyle->SetOptStat("");
    gStyle->SetStatY(0.9);
@@ -243,7 +251,13 @@ void Check_Simulation(TString filename = "transfer.root",
    double kcm = sqrt((Et*Et - pow(mass + massB + exList[0],2))*(Et*Et - pow(mass - massB - exList[0],2)))/2/Et;
    double E_light_cm = sqrt(kcm*kcm+mass*mass);
    double intercept = E_light_cm/gamm - mass;  
+   /// slope is for the nominal charge state qbList[0], the e-z slope scales with the charge state.
+   /// take the widest range over all light charge states.
    eRange[1] = intercept + zRange[2] * slope;
+   for( int iq = 1; iq < (int) qbList.size(); iq++ ){
+      double eMaxQ = intercept + zRange[2] * slope * qbList[iq] / qbList[0];
+      if( eMaxQ > eRange[1] ) eRange[1] = eMaxQ;
+   }
    // printf("kcm : %f MeV/c \n", kcm);
    // printf("Ecm_light : %f MeV \n", E_light_cm);
    // printf("intercept of 0 MeV : %f MeV \n", intercept); 
@@ -287,6 +301,12 @@ void Check_Simulation(TString filename = "transfer.root",
          if( shownKELines){
             for( int i = 0; i < nExID ; i++){
                fxList->At(i)->Draw("same");
+            }
+            /// lines of the other light charge states, if any
+            for( int iq = 1; iq < (int) qbList.size(); iq++ ){
+               TObjArray * fxListQ = (TObjArray *) file->FindObjectAny(Form("fxList_q%d", qbList[iq]));
+               if( fxListQ == NULL ) continue;
+               for( int i = 0; i < fxListQ->GetEntriesFast() ; i++) fxListQ->At(i)->Draw("same");
             }
          }
       }
@@ -365,6 +385,11 @@ void Check_Simulation(TString filename = "transfer.root",
             for( int i = 0; i < nExID ; i++){
                txList->At(i)->Draw("same");
             }
+            for( int iq = 1; iq < (int) qbList.size(); iq++ ){
+               TObjArray * txListQ = (TObjArray *) file->FindObjectAny(Form("txList_q%d", qbList[iq]));
+               if( txListQ == NULL ) continue;
+               for( int i = 0; i < txListQ->GetEntriesFast() ; i++) txListQ->At(i)->Draw("same");
+            }
          }
 
       }
@@ -406,15 +431,18 @@ void Check_Simulation(TString filename = "transfer.root",
          ///   ExCal_EXY (red)        true event-by-event beam energy AND true vertex
          /// so ExCal vs ExCal_E is the Ex resolution lost to not knowing the beam energy,
          /// and ExCal vs ExCal_XY the same for not knowing the vertex.
+         /// with several light charge states, ExCal and ExCal_XY assume the first one (qbList[0]),
+         /// so the other charge states show up as ghost peaks; ExCal_E and ExCal_EXY use the
+         /// true charge state of each event. see pChargeState to split ExCal by qb.
          /// the _XY pair only exists when the beam is off-axis or has a finite spot size,
          /// otherwise the vertex correction is a no-op and Transfer does not write it out,
          /// so take whichever of the four this file actually has.
          const int nExCalKind = 4;
          const char * exCalName[nExCalKind]  = {"ExCal", "ExCal_E", "ExCal_XY", "ExCal_EXY"};
-         const char * exCalNote[nExCalKind]  = {"nominal beam energy, on-axis vertex",
-                                                "true beam energy,    on-axis vertex",
-                                                "nominal beam energy, true vertex",
-                                                "true beam energy,    true vertex"};
+         const char * exCalNote[nExCalKind]  = {"nominal beam energy, on-axis vertex, nominal qb",
+                                                "true beam energy,    on-axis vertex, true qb",
+                                                "nominal beam energy, true vertex,    nominal qb",
+                                                "true beam energy,    true vertex,    true qb"};
          const int    exCalColor[nExCalKind] = {kBlack, kBlue+1, kGreen+3, kRed};
 
          /// they MUST all share one axis. with a single Ex state exSpan == 0, so ExRange
@@ -521,6 +549,63 @@ void Check_Simulation(TString filename = "transfer.root",
         printf("        beam spot (gated) : (%.3f +- %.3f, %.3f +- %.3f) mm \n",
                hBeamXY->GetMean(1), hBeamXY->GetRMS(1), hBeamXY->GetMean(2), hBeamXY->GetRMS(2));
       }
+      if( pID == pChargeState ){
+        /// ExCal (which assumes qbList[0]) split by the true light charge state qb,
+        /// plus a gated count table for each (qb, qB) pair.
+        if( tree->GetBranch("qb") == NULL || tree->GetBranch("qB") == NULL ){
+           printf("        charge state : no qb/qB branch in this file, skipped pChargeState \n");
+           TLatex text;
+           text.SetNDC();
+           text.SetTextFont(82);
+           text.SetTextSize(0.05);
+           text.SetTextColor(2);
+           text.DrawLatex(0.05, 0.5, "no qb/qB branch");
+           continue;
+        }
+
+        /// same axis for all, see the note in pExCal2
+        double ExQRange[2] = {ExRange[0], ExRange[1]};
+        if( ExQRange[1] <= ExQRange[0] ) FindRange("ExCal", gate, tree, ExQRange);
+
+        const int nqb = (int) qbList.size();
+        TH1F ** hExCalQ = new TH1F*[nqb];
+        double yMaxQ = 0;
+        for( int iq = 0; iq < nqb; iq++ ){
+           hExCalQ[iq] = new TH1F(Form("hExCalQ%d", iq),
+                                  Form("ExCal (assume %d+) by q_{b} [gated]; Ex [MeV]; count / %.2f keV", qbList[0], (ExQRange[1]-ExQRange[0])/400.*1000),
+                                  400, ExQRange[0], ExQRange[1]);
+           int color = iq + 1; if( color >= 5 ) color += 1; if( color >= 10 ) color += 1; /// skip white (0, 10) and yellow (5)
+           hExCalQ[iq]->SetLineColor(color);
+           tree->Draw(Form("ExCal>>hExCalQ%d", iq), gate + Form(" && qb == %d", qbList[iq]), "goff");
+           if( hExCalQ[iq]->GetMaximum() > yMaxQ ) yMaxQ = hExCalQ[iq]->GetMaximum();
+        }
+
+        TLegend * legendQ = new TLegend(0.70, 0.62, 0.99, 0.88);
+        legendQ->SetFillStyle(0);
+        for( int iq = 0; iq < nqb; iq++ ){
+           if( iq == 0 ){
+              hExCalQ[iq]->GetYaxis()->SetRangeUser(0, yMaxQ * 1.2);
+              hExCalQ[iq]->Draw();
+           }else{
+              hExCalQ[iq]->Draw("same");
+           }
+           legendQ->AddEntry(hExCalQ[iq], Form("q_{b} = %d+ (%.0f)", qbList[iq], hExCalQ[iq]->GetEntries()));
+        }
+        legendQ->Draw();
+
+        printf("=========== gated count by charge state (qb, qB), gate : %s\n", gate.Data());
+        printf("  qb \\ qB |");
+        for( int jq = 0; jq < (int) qBList.size(); jq++ ) printf(" %8d+ |", qBList[jq]);
+        printf("\n");
+        for( int iq = 0; iq < nqb; iq++ ){
+           printf("  %6d+ |", qbList[iq]);
+           for( int jq = 0; jq < (int) qBList.size(); jq++ ){
+              Long64_t count = tree->GetEntries(gate + Form(" && qb == %d && qB == %d", qbList[iq], qBList[jq]));
+              printf(" %9lld |", count);
+           }
+           printf("\n");
+        }
+      }
       if( pID == pInfo           ){
          TLatex text;
          text.SetNDC();
@@ -548,6 +633,9 @@ void Check_Simulation(TString filename = "transfer.root",
          if( xBeam != 0.0 || yBeam != 0.0 ){
             text.DrawLatex(0.0, 0.1, Form("Bema pos: (%4.1f, %4.1f) mm", xBeam, yBeam));
          }
+
+         text.SetTextColor(1);
+         text.DrawLatex(0.0, 0.2, Form("q_{b}: %s  q_{B}: %s", qbStr.Data(), qBStr.Data()));
       }
       
       if( pID == pElum1XY ){
@@ -766,7 +854,8 @@ plotID StringToPlotID(TString str){
    if( str == "pEElum1R" ) return plotID::pEElum1R;           /// 16
    if( str == "pElum1RThetaCM" ) return plotID::pElum1RThetaCM;    /// 17
    if( str == "pBeamXY" ) return plotID::pBeamXY;             /// 18
-   if( str == "pEmpty" ) return plotID::pEmpty ;              /// 19
+   if( str == "pChargeState" ) return plotID::pChargeState;   /// 19
+   if( str == "pEmpty" ) return plotID::pEmpty ;              /// 20
    
    return plotID::pEmpty;
 }

@@ -138,7 +138,7 @@ void FindThetaCM(double Ex, int nDivision=1, double XRATION = 0.95, short loop =
    double kCM = reaction.GetMomentumbCM();
    double q = TMath::Sqrt(mb*mb + kCM * kCM );
    double beta = reaction.GetReactionBeta() ;
-   double slope = 299.792458 * zb * abs(BField) / TMath::TwoPi() * beta / 1000.; // MeV/mm
+   double slope = 299.792458 * reactionConfig.recoilLightCharge[0] * abs(BField) / TMath::TwoPi() * beta / 1000.; // MeV/mm
    double gamma = reaction.GetReactionGamma();
    for(int i = 0; i < 100; i++){
       double thetacm = (i + 5.) * TMath::DegToRad();
