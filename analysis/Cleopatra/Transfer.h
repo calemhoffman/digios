@@ -315,8 +315,20 @@ void Transfer(
   double ExCal_E = TMath::QuietNaN(), thetaCMCal_E = TMath::QuietNaN();
   tree->Branch("ExCal",             &ExCal, "ExCal/D");
   tree->Branch("thetaCMCal",   &thetaCMCal, "thetaCMCal/D");
-  tree->Branch("ExCal_E",         &ExCal_E, "ExCal_E/D");
-  tree->Branch("thetaCMCal_E", &thetaCMCal_E, "thetaCMCal_E/D");
+
+  /// the true reaction differs from the nominal one only by the beam-energy spread,
+  /// the target energy loss, the ExA and the light charge state. with none of them,
+  /// ExCal_E == ExCal (and ExCal_EXY == ExCal_XY), so do not write the _E branches.
+  bool isExANonZero = false;
+  for( int i = 0; i < nExA; i++ ) if( ExAList[i] != 0 ) isExANonZero = true;
+  bool isTrueBeamDiff = ( reactionConfig.beamEnergySigma != 0 || reactionConfig.isTargetScattering ||
+                          isExANonZero || nqb > 1 );
+  if( isTrueBeamDiff ){
+    tree->Branch("ExCal_E",         &ExCal_E, "ExCal_E/D");
+    tree->Branch("thetaCMCal_E", &thetaCMCal_E, "thetaCMCal_E/D");
+  }else{
+    printf("----- no beam-energy spread, target energy loss, ExA or extra charge state : ExCal_E (EXY) not written.\n");
+  }
 
   /// when the beam is on-axis and point-like, the vertex is always (0,0),
   /// the vertex correction is a no-op, and these branches carry no information.
@@ -328,8 +340,10 @@ void Transfer(
   if( isBeamOffset ){
     tree->Branch("ExCal_XY",         &ExCal_XY, "ExCal_XY/D");
     tree->Branch("thetaCMCal_XY",   &thetaCMCal_XY, "thetaCMCal_XY/D");
-    tree->Branch("ExCal_EXY",       &ExCal_EXY, "ExCal_EXY/D");
-    tree->Branch("thetaCMCal_EXY", &thetaCMCal_EXY, "thetaCMCal_EXY/D");
+    if( isTrueBeamDiff ){
+      tree->Branch("ExCal_EXY",       &ExCal_EXY, "ExCal_EXY/D");
+      tree->Branch("thetaCMCal_EXY", &thetaCMCal_EXY, "thetaCMCal_EXY/D");
+    }
   }
 
   double KEA, theta, phi;
@@ -714,9 +728,11 @@ void Transfer(
       thetaCMCal = reactionNominal.GetThetaCM();
 
       /// true event-by-event beam energy, on-axis vertex.
-      reaction.CalExThetaCM(e, z, helios.GetBField(), helios.GetDetRadius());
-      ExCal_E = reaction.GetEx();
-      thetaCMCal_E = reaction.GetThetaCM();
+      if( isTrueBeamDiff ){
+        reaction.CalExThetaCM(e, z, helios.GetBField(), helios.GetDetRadius());
+        ExCal_E = reaction.GetEx();
+        thetaCMCal_E = reaction.GetThetaCM();
+      }
 
       /// same pair, but correcting for the reaction vertex being off the magnetic axis.
       /// must be after the above, CalExThetaCM() overwrites the Ex, thetaCM members.
@@ -727,11 +743,13 @@ void Transfer(
         ExCal_XY = reactionNominal.GetEx();
         thetaCMCal_XY = reactionNominal.GetThetaCM();
 
-        reaction.CalExThetaCM(e, z, helios.GetBField(), helios.GetDetRadius(),
-                              detRowID, helios.GetNumberOfDetectorsInSamePos(),
-                              beamX, beamY);
-        ExCal_EXY = reaction.GetEx();
-        thetaCMCal_EXY = reaction.GetThetaCM();
+        if( isTrueBeamDiff ){
+          reaction.CalExThetaCM(e, z, helios.GetBField(), helios.GetDetRadius(),
+                                detRowID, helios.GetNumberOfDetectorsInSamePos(),
+                                beamX, beamY);
+          ExCal_EXY = reaction.GetEx();
+          thetaCMCal_EXY = reaction.GetThetaCM();
+        }
       }
 
       //change thetaCM into deg

@@ -435,7 +435,9 @@ void Check_Simulation(TString filename = "transfer.root",
          /// so the other charge states show up as ghost peaks; ExCal_E and ExCal_EXY use the
          /// true charge state of each event. see pChargeState to split ExCal by qb.
          /// the _XY pair only exists when the beam is off-axis or has a finite spot size,
-         /// otherwise the vertex correction is a no-op and Transfer does not write it out,
+         /// otherwise the vertex correction is a no-op and Transfer does not write it out.
+         /// likewise the _E pair only exists when there is a beam-energy spread, target energy
+         /// loss, a non-zero ExA or more than one light charge state (else _E == nominal).
          /// so take whichever of the four this file actually has.
          const int nExCalKind = 4;
          const char * exCalName[nExCalKind]  = {"ExCal", "ExCal_E", "ExCal_XY", "ExCal_EXY"};
